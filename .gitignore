@@ -1,0 +1,20 @@
+cat << 'EOF' > .gitignore
+# Secrets & credentials
+.env
+*credential*.json
+*.pem
+*.p8
+
+# Python & environments
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+
+# Local run artifacts & data
+outputs/
+logs/
+*.duckdb
+*.db
+.DS_Store
+EOF
