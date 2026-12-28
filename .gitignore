@@ -17,4 +17,4 @@ logs/
 *.duckdb
 *.db
 .DS_Store
-EOF
+EOFruns/

@@ -147,9 +147,14 @@ def make_tinker_env(
     cleanup_on_grade: bool = True,
 ) -> Env:
     """Create one token-level Env ready for Tinker's RL training loop."""
-    _workdir, tools, initial_messages, reward_fn = _build_env_parts(
+    _workdir, tools, _default_messages, reward_fn = _build_env_parts(
         task, timeout_sec=timeout_sec, cleanup_on_grade=cleanup_on_grade
     )
+    prefix = renderer.create_conversation_prefix_with_tools(
+        tools=[t.to_spec() for t in tools],
+        system_prompt=SYSTEM_PROMPT,
+    )
+    initial_messages = [*prefix, {"role": "user", "content": task.prompt}]
     return build_agent_tool_env(
         renderer=renderer,
         tools=tools,
