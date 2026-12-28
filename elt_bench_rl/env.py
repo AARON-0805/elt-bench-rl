@@ -4,9 +4,12 @@ import tempfile
 from pathlib import Path
 from typing import Annotated, Protocol
 
+from tinker_cookbook.renderers.base import Renderer
+from tinker_cookbook.rl.types import Env
 from tinker_cookbook.tool_use import (
     AgentToolMessageEnv,
     ToolResult,
+    build_agent_tool_env,
     simple_tool_result,
     tool,
 )
@@ -71,19 +74,23 @@ class ELTAgentTools:
         return simple_tool_result(output)
 
 
-def make_message_env(
+def _build_env_parts(
     task: ELTTask,
     *,
-    max_turns: int = 10,
     timeout_sec: int = 30,
     cleanup_on_grade: bool = True,
-) -> tuple[AgentToolMessageEnv, Path]:
-    """Create one isolated AgentToolMessageEnv for a single episode."""
+):
     workdir = Path(tempfile.mkdtemp(prefix=f"elt_rl_{task.task_id}_"))
     task.setup(workdir)
 
-    toolbox = WorkspaceToolbox(workdir=workdir, timeout_sec=timeout_sec)
+    make_toolbox = getattr(task, "make_toolbox", None)
+    if callable(make_toolbox):
+        toolbox = make_toolbox(workdir=workdir, timeout_sec=timeout_sec)
+    else:
+        toolbox = WorkspaceToolbox(workdir=workdir, timeout_sec=timeout_sec)
+
     agent_tools = ELTAgentTools(toolbox)
+    tools = [agent_tools.run_bash, agent_tools.read_file, agent_tools.write_file]
 
     initial_messages = [
         {"role": "system", "content": SYSTEM_PROMPT},
@@ -93,7 +100,6 @@ def make_message_env(
     async def reward_fn(_history: list) -> tuple[float, dict[str, float]]:
         try:
             reward, raw_metrics = await asyncio.to_thread(task.grade, workdir)
-            # Tinker expects numeric metrics (dict[str, float])
             metrics = {
                 k: float(v)
                 for k, v in raw_metrics.items()
@@ -101,13 +107,54 @@ def make_message_env(
             }
             return float(reward), metrics
         finally:
+            await asyncio.to_thread(toolbox.close)
+            task_cleanup = getattr(task, "cleanup", None)
+            if cleanup_on_grade and callable(task_cleanup):
+                await asyncio.to_thread(task_cleanup, workdir)
             if cleanup_on_grade:
                 shutil.rmtree(workdir, ignore_errors=True)
 
+    return workdir, tools, initial_messages, reward_fn
+
+
+def make_message_env(
+    task: ELTTask,
+    *,
+    max_turns: int = 10,
+    timeout_sec: int = 30,
+    cleanup_on_grade: bool = True,
+) -> tuple[AgentToolMessageEnv, Path]:
+    """Create one isolated AgentToolMessageEnv (great for unit tests)."""
+    workdir, tools, initial_messages, reward_fn = _build_env_parts(
+        task, timeout_sec=timeout_sec, cleanup_on_grade=cleanup_on_grade
+    )
     env = AgentToolMessageEnv(
-        tools=[agent_tools.run_bash, agent_tools.read_file, agent_tools.write_file],
+        tools=tools,
         initial_messages=initial_messages,
         max_turns=max_turns,
         reward_fn=reward_fn,
     )
     return env, workdir
+
+
+def make_tinker_env(
+    task: ELTTask,
+    renderer: Renderer,
+    *,
+    model_name: str | None = None,
+    max_turns: int = 10,
+    timeout_sec: int = 30,
+    cleanup_on_grade: bool = True,
+) -> Env:
+    """Create one token-level Env ready for Tinker's RL training loop."""
+    _workdir, tools, initial_messages, reward_fn = _build_env_parts(
+        task, timeout_sec=timeout_sec, cleanup_on_grade=cleanup_on_grade
+    )
+    return build_agent_tool_env(
+        renderer=renderer,
+        tools=tools,
+        initial_messages=initial_messages,
+        reward_fn=reward_fn,
+        model_name=model_name,
+        max_turns=max_turns,
+    )
