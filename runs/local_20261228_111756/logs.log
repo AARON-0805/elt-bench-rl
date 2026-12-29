@@ -1,0 +1,7 @@
+root:853 [INFO] Command line invocation: /Users/aarontseng/Documents/elt-bench-workspace/elt-bench-rl/elt_bench_rl/train.py --task-kind local --model-name Qwen/Qwen3-4B-Instruct-2507 --group-size 2 --max-turns 6 --max-steps 1
+tinker_cookbook.utils.ml_log:791 [INFO] Logging to: runs/local_20261228_111756
+tinker_cookbook.checkpoint_utils:396 [INFO] No checkpoints found at runs/local_20261228_111756/checkpoints.jsonl
+tinker_cookbook.checkpoint_utils:427 [INFO] No checkpoints found with key state_path in runs/local_20261228_111756
+tinker_cookbook.utils.cost_estimation:227 [WARNING] Model Qwen/Qwen3-4B-Instruct-2507 is not listed in https://tinker-docs.thinkingmachines.ai/tinker/models.json; logging token counts only
+tinker.lib.public_interfaces.service_client:162 [INFO] ServiceClient initialized for session 35858824-442c-5248-b02f-c62d3a468734
+tinker.lib.telemetry:317 [INFO] Exception logged for session ID: 35858824-442c-5248-b02f-c62d3a468734

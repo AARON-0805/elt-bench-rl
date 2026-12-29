@@ -9,8 +9,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-import yaml
-
+from elt_bench_rl.destinations import DestinationAdapter, get_destination_adapter
 from elt_bench_rl.tools import DockerWorkspaceToolbox
 
 
@@ -18,7 +17,6 @@ def _default_elt_bench_dir() -> Path:
     env_dir = os.environ.get("ELT_BENCH_DIR")
     if env_dir:
         return Path(env_dir).expanduser().resolve()
-    # Default sibling layout: elt-bench-workspace/{elt-bench-rl, ELT-Bench}
     return (Path(__file__).resolve().parents[2] / "ELT-Bench").resolve()
 
 
@@ -64,20 +62,26 @@ def parse_stage2_results(
 
 
 class OfficialELTBenchTask:
-    """Runs one official Snowflake ELT-Bench task inside an isolated Docker + Snowflake sandbox."""
+    """Runs one official ELT-Bench task via a pluggable DestinationAdapter + Docker sandbox."""
 
     def __init__(
         self,
         task_name: str,
         elt_bench_dir: str | Path | None = None,
         *,
+        destination: str | DestinationAdapter = "snowflake",
         docker_image: str = "elt-swe",
         networks: tuple[str, ...] = ("elt-docker_elt_network", "kind"),
         drop_db_on_cleanup: bool = True,
         keep_eval_artifacts: bool = False,
     ):
         self.task_name = task_name
-        self.task_id = f"elt_{task_name}"
+        self.destination: DestinationAdapter = (
+            get_destination_adapter(destination)
+            if isinstance(destination, str)
+            else destination
+        )
+        self.task_id = f"elt_{self.destination.name}_{task_name}"
         self.elt_bench_dir = (
             Path(elt_bench_dir).expanduser().resolve()
             if elt_bench_dir
@@ -88,64 +92,49 @@ class OfficialELTBenchTask:
         self.drop_db_on_cleanup = drop_db_on_cleanup
         self.keep_eval_artifacts = keep_eval_artifacts
 
-        # Unique per-episode Snowflake database so parallel GRPO rollouts never collide
         self.run_id = f"rl_{task_name}_{uuid.uuid4().hex[:8]}"
-        self.run_database = f"ELT_{self.run_id}".upper()
+        self.run_database, self.run_schema = self.destination.make_run_namespace(
+            task_name, self.run_id
+        )
 
-        self.input_dir = self.elt_bench_dir / "inputs" / task_name
+        self.input_dir = self.elt_bench_dir / self.destination.inputs_subdir / task_name
         self.credential_path = (
-            self.elt_bench_dir / "setup" / "destination" / "snowflake_credential.json"
+            self.elt_bench_dir
+            / "setup"
+            / "destination"
+            / self.destination.credential_filename
         )
         self.eval_dir = self.elt_bench_dir / "evaluation"
         self.table_json_path = self.eval_dir / "table.json"
-        self.gt_dir = self.elt_bench_dir / "ground_truth" / "gt_snowflake"
+        self.gt_dir = self.elt_bench_dir / "ground_truth" / self.destination.gt_subdir
 
     @property
     def prompt(self) -> str:
+        dest_notes = self.destination.prompt_details(
+            self.task_name, self.run_database, self.run_schema
+        )
         return (
-            f"You are completing the official ELT-Bench Snowflake task `{self.task_name}`.\n"
+            f"You are completing the official ELT-Bench task `{self.task_name}`.\n"
+            f"{dest_notes}\n"
             "Your working directory inside bash is `/workspace` (and `read_file` / `write_file` "
             "paths are relative to `/workspace`).\n\n"
             "Key files in your workspace:\n"
-            "- `config.yaml`: Exact credentials, source tables, Airbyte IDs, and target Snowflake "
-            f"database (`{self.run_database}`) & schema (`{self.task_name}`).\n"
+            "- `config.yaml`: Exact credentials, source tables, Airbyte IDs, and target warehouse namespace.\n"
             "- `data_model.yaml`: Required final dbt models and exact column specifications.\n"
             "- `elt/main.tf`: Starting Terraform file for Airbyte setup.\n"
             "- `documentation/`: Reference docs for Airbyte Terraform resources and sync triggers.\n\n"
             "Complete both stages:\n"
             "Stage 1 (Extract & Load):\n"
-            "1. Configure the Airbyte provider, all sources, the Snowflake destination, and "
-            "connections in `elt/main.tf` using the real values from `config.yaml` (never copy "
-            "placeholder values from `documentation/`).\n"
+            "1. Configure the Airbyte provider, all sources, the destination, and connections in "
+            "`elt/main.tf` using the real values from `config.yaml` (never copy placeholders from `documentation/`).\n"
             "2. Run `terraform init` and `terraform apply -auto-approve` inside `/workspace/elt`.\n"
             "3. Trigger Airbyte sync jobs for every connection via the Airbyte API and wait until "
-            "all raw source tables are loaded into Snowflake.\n\n"
+            "all raw source tables are loaded.\n\n"
             "Stage 2 (Transform with dbt):\n"
-            "1. Initialize and configure a dbt project targeting the Snowflake database and schema "
-            "in `config.yaml` (remove any default example models).\n"
-            "2. Implement and run every model specified in `data_model.yaml` so the final tables "
-            "exist in Snowflake.\n"
-            "3. Verify your tables and row counts before giving your final response."
-        )
-
-    def _rewrite_config_namespace(self, config_path: Path) -> None:
-        data = yaml.safe_load(config_path.read_text(encoding="utf-8"))
-        sf_cfg = data.setdefault("snowflake", {}).setdefault("config", {})
-        sf_cfg["database"] = self.run_database
-        sf_cfg["schema"] = self.task_name
-        config_path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
-
-    def _prepare_snowflake_namespace(self, workdir: Path) -> None:
-        elt_bench_str = str(self.elt_bench_dir)
-        if elt_bench_str not in sys.path:
-            sys.path.insert(0, elt_bench_str)
-
-        from agents.common.warehouse import prepare_destination
-
-        prepare_destination(
-            destination="snowflake",
-            task_input_dir=workdir,
-            credential_path=self.credential_path,
+            "1. Initialize and configure a dbt project targeting the warehouse namespace in `config.yaml` "
+            "(remove any default example models).\n"
+            "2. Implement and run every model specified in `data_model.yaml`.\n"
+            "3. Verify your final tables and row counts before giving your final response."
         )
 
     def setup(self, workdir: Path) -> None:
@@ -153,12 +142,20 @@ class OfficialELTBenchTask:
             raise FileNotFoundError(f"Task input dir not found: {self.input_dir}")
         if not self.credential_path.is_file():
             raise FileNotFoundError(
-                f"Snowflake credential file not found: {self.credential_path}"
+                f"Warehouse credential file not found: {self.credential_path}"
             )
 
         shutil.copytree(self.input_dir, workdir, dirs_exist_ok=True)
-        self._rewrite_config_namespace(workdir / "config.yaml")
-        self._prepare_snowflake_namespace(workdir)
+        # Keep host-side admin credential files out of the agent sandbox
+        for cred_file in workdir.glob("*_credential.json"):
+            cred_file.unlink(missing_ok=True)
+
+        self.destination.rewrite_config(
+            workdir / "config.yaml", self.run_database, self.run_schema
+        )
+        self.destination.prepare_namespace(
+            self.elt_bench_dir, workdir, self.credential_path
+        )
 
     def make_toolbox(
         self, workdir: Path, timeout_sec: int = 120
@@ -194,7 +191,7 @@ class OfficialELTBenchTask:
             "--folder",
             eval_folder,
             "--db-type",
-            "snowflake",
+            self.destination.name,
             "--database",
             self.run_database,
             "--credential",
@@ -250,22 +247,6 @@ class OfficialELTBenchTask:
     def cleanup(self, workdir: Path) -> None:
         if not self.drop_db_on_cleanup:
             return
-        try:
-            import snowflake.connector
-
-            cred = json.loads(self.credential_path.read_text(encoding="utf-8"))
-            conn_args = {
-                "account": cred["account"],
-                "user": cred.get("user") or cred.get("username"),
-                "password": cred["password"],
-            }
-            if cred.get("warehouse"):
-                conn_args["warehouse"] = cred["warehouse"]
-            if cred.get("role"):
-                conn_args["role"] = cred["role"]
-
-            with snowflake.connector.connect(**conn_args) as conn:
-                with conn.cursor() as cur:
-                    cur.execute(f'DROP DATABASE IF EXISTS "{self.run_database}"')
-        except Exception:
-            pass
+        self.destination.cleanup_namespace(
+            self.run_database, self.run_schema, self.credential_path
+        )

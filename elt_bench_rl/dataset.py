@@ -18,6 +18,7 @@ class ELTEnvGroupBuilder(EnvGroupBuilder):
     task_kind: str
     task_name: str
     model_name: str
+    destination: str = "snowflake"
     renderer_name: str | None = None
     group_size: int = 4
     max_turns: int = 10
@@ -33,6 +34,7 @@ class ELTEnvGroupBuilder(EnvGroupBuilder):
             return OfficialELTBenchTask(
                 task_name=self.task_name,
                 elt_bench_dir=self.elt_bench_dir,
+                destination=self.destination,
             )
         raise ValueError(f"Unknown task_kind: {self.task_kind}")
 
@@ -78,6 +80,7 @@ class ELTRLDatasetBuilder(RLDatasetBuilder):
     model_name: str
     task_kind: str = "local"
     tasks: str = "local_customer_spend"
+    destination: str = "snowflake"
     renderer_name: str | None = None
     group_size: int = 4
     batch_size: int = 1
@@ -92,6 +95,7 @@ class ELTRLDatasetBuilder(RLDatasetBuilder):
                 task_kind=self.task_kind,
                 task_name=task_name,
                 model_name=self.model_name,
+                destination=self.destination,
                 renderer_name=self.renderer_name,
                 group_size=self.group_size,
                 max_turns=self.max_turns,

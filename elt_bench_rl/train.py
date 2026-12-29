@@ -13,13 +13,14 @@ from elt_bench_rl.dataset import ELTRLDatasetBuilder
 
 def build_config(
     *,
-    model_name: str = "Qwen/Qwen3-4B-Instruct-2507",
+    model_name: str = "Qwen/Qwen3.5-4B",
     task_kind: str = "local",
     tasks: str | None = None,
+    destination: str = "snowflake",
     group_size: int = 2,
     batch_size: int = 1,
     max_turns: int = 6,
-    max_tokens: int = 1024,
+    max_tokens: int = 2048,
     learning_rate: float = 1e-5,
     lora_rank: int = 32,
     max_steps: int = 1,
@@ -40,6 +41,7 @@ def build_config(
         model_name=model_name,
         task_kind=task_kind,
         tasks=resolved_tasks,
+        destination=destination,
         renderer_name=resolved_renderer,
         group_size=group_size,
         batch_size=batch_size,
@@ -74,7 +76,12 @@ def parse_args() -> argparse.Namespace:
         "--task-kind",
         choices=("local", "elt_bench"),
         default="local",
-        help="Use 'local' for the fast DuckDB task or 'elt_bench' for Snowflake tasks.",
+        help="Use 'local' for the fast DuckDB task or 'elt_bench' for warehouse tasks.",
+    )
+    parser.add_argument(
+        "--destination",
+        default="snowflake",
+        help="Registered warehouse destination adapter (default: snowflake).",
     )
     parser.add_argument(
         "--tasks",
@@ -83,14 +90,14 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--model-name",
-        default="Qwen/Qwen3-4B-Instruct-2507",
+        default="Qwen/Qwen3.5-4B",
         help="Base model supported by Tinker.",
     )
     parser.add_argument("--renderer-name", default=None)
     parser.add_argument("--group-size", type=int, default=2)
     parser.add_argument("--batch-size", type=int, default=1)
     parser.add_argument("--max-turns", type=int, default=6)
-    parser.add_argument("--max-tokens", type=int, default=1024)
+    parser.add_argument("--max-tokens", type=int, default=2048)
     parser.add_argument("--learning-rate", type=float, default=1e-5)
     parser.add_argument("--lora-rank", type=int, default=32)
     parser.add_argument("--max-steps", type=int, default=1)
@@ -111,6 +118,7 @@ def main() -> None:
         model_name=args.model_name,
         task_kind=args.task_kind,
         tasks=args.tasks,
+        destination=args.destination,
         group_size=args.group_size,
         batch_size=args.batch_size,
         max_turns=args.max_turns,
@@ -128,6 +136,7 @@ def main() -> None:
     print(f"  model_name:    {config.model_name}")
     print(f"  renderer_name: {config.renderer_name}")
     print(f"  task_kind:     {config.dataset_builder.task_kind}")
+    print(f"  destination:   {config.dataset_builder.destination}")
     print(f"  tasks:         {config.dataset_builder.tasks}")
     print(f"  group_size:    {config.dataset_builder.group_size}")
     print(f"  max_turns:     {config.dataset_builder.max_turns}")

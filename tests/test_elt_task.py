@@ -2,6 +2,11 @@ from pathlib import Path
 import pytest
 import yaml
 
+from elt_bench_rl.destinations import (
+    SnowflakeDestination,
+    get_destination_adapter,
+    register_destination,
+)
 from elt_bench_rl.elt_task import (
     OfficialELTBenchTask,
     parse_stage1_log,
@@ -36,15 +41,31 @@ def test_parse_stage2_results():
     assert score == pytest.approx(1 / 3)
 
 
-def test_rewrite_config_namespace(tmp_path: Path):
+def test_snowflake_destination_rewrite_config(tmp_path: Path):
     cfg_path = tmp_path / "config.yaml"
     cfg_path.write_text(
         yaml.safe_dump({"snowflake": {"config": {"database": "books", "schema": "AIRBYTE_SCHEMA"}}}),
         encoding="utf-8",
     )
-    task = OfficialELTBenchTask("books", elt_bench_dir=tmp_path)
-    task._rewrite_config_namespace(cfg_path)
+    task = OfficialELTBenchTask("books", elt_bench_dir=tmp_path, destination="snowflake")
+    task.destination.rewrite_config(cfg_path, task.run_database, task.run_schema)
 
     updated = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
     assert updated["snowflake"]["config"]["database"] == task.run_database
     assert updated["snowflake"]["config"]["schema"] == "books"
+
+
+def test_destination_registry_extensibility(tmp_path: Path):
+    class DummyWarehouse(SnowflakeDestination):
+        name = "dummy_wh"
+        inputs_subdir = "inputs_dummy"
+        gt_subdir = "gt_dummy"
+        credential_filename = "dummy_credential.json"
+
+    register_destination("dummy_wh", DummyWarehouse)
+    adapter = get_destination_adapter("dummy_wh")
+    assert adapter.name == "dummy_wh"
+
+    task = OfficialELTBenchTask("books", elt_bench_dir=tmp_path, destination="dummy_wh")
+    assert task.input_dir == tmp_path / "inputs_dummy" / "books"
+    assert task.gt_dir == tmp_path / "ground_truth" / "gt_dummy"
